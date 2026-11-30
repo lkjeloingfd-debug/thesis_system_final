@@ -1,0 +1,55 @@
+
+{% extends "core/base.html" %}
+
+{% block title %}My Workflow | Thesis Management System{% endblock %}
+
+{% block content %}
+<h1>My Workflow</h1>
+
+<p class="page-intro">
+    Follow your thesis process and see what needs your attention next.
+</p>
+
+<div class="card" style="margin-bottom: 20px;">
+    <h2>Next Steps</h2>
+    <p class="muted">
+        These tasks are based on your account and the current status of your thesis records.
+    </p>
+
+    {% if workflow_tasks %}
+        <div class="grid">
+            {% for task in workflow_tasks %}
+                <section class="card">
+                    <h3>{{ task.title }}</h3>
+                    <p class="muted">{{ task.description }}</p>
+
+                    <div class="actions">
+                        <a class="button" href="{{ task.url }}">
+                            {{ task.button }}
+                        </a>
+                    </div>
+                </section>
+            {% endfor %}
+        </div>
+
+    {% else %}
+        <p class="muted">
+            You currently have no pending workflow tasks.
+        </p>
+    {% endif %}
+</div>
+
+<div class="card">
+    <h2>Workflow Summary</h2>
+
+    <p>
+        <strong>Pending tasks:</strong> {{ task_count }}
+    </p>
+
+    <p class="muted">
+        Complete your assigned tasks or wait for the next responsible person
+        to take action.
+    </p>
+</div>
+
+{% endblock %}

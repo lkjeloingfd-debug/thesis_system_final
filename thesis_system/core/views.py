@@ -291,19 +291,145 @@ def list_page(request, title, description, headers, rows, create_url=None, creat
 
 @login_required
 def home(request):
-    """The dashboard aggregates counts across the connected workflow."""
+    """Display dashboard information relevant to the signed-in user's role."""
+
+    user = request.user
+
     context = {
-        "total_students": Student.objects.filter(is_active=True).count(),
-        "total_advisers": Adviser.objects.filter(is_active=True).count(),
-        "topics_pending": ThesisTopic.objects.filter(status__in=["SUBMITTED", "UNDER_REVIEW", "FOR_REVISION", "RECOMMENDED"]).count(),
-        "proposals_pending": ThesisProposal.objects.exclude(status__in=["APPROVED", "REJECTED"]).count(),
-        "upcoming_defenses": Defense.objects.filter(status=Defense.Status.SCHEDULED, defense_date__gte=timezone.localdate()).count(),
-        "revisions_pending": RevisionRequest.objects.exclude(status=RevisionRequest.Status.APPROVED).count(),
-        "completed_theses": FinalThesis.objects.filter(status=FinalThesis.Status.APPROVED).count(),
-        "archived_theses": FinalThesis.objects.filter(status=FinalThesis.Status.ARCHIVED).count(),
-        "recent_notifications": Notification.objects.filter(recipient=request.user, is_read=False)[:5],
+        "recent_notifications": Notification.objects.filter(
+            recipient=user,
+            is_read=False
+        )[:5],
+        "dashboard_role": "User",
+        "is_management": False,
+        "is_student": False,
+        "is_adviser": False,
+        "is_panel_member": False,
+        "is_repository_manager": False,
     }
+
+    # ADMINISTRATOR / THESIS COORDINATOR
+    if has_role(user, MANAGEMENT_ROLES):
+        context.update({
+            "dashboard_role": "Administrator / Thesis Coordinator",
+            "is_management": True,
+            "total_students": Student.objects.filter(is_active=True).count(),
+            "total_advisers": Adviser.objects.filter(is_active=True).count(),
+            "topics_pending": ThesisTopic.objects.filter(
+                status__in=[
+                    ThesisTopic.Status.SUBMITTED,
+                    ThesisTopic.Status.UNDER_REVIEW,
+                    ThesisTopic.Status.FOR_REVISION,
+                    ThesisTopic.Status.RECOMMENDED,
+                ]
+            ).count(),
+            "proposals_pending": ThesisProposal.objects.exclude(
+                status__in=[
+                    ThesisProposal.Status.APPROVED,
+                    ThesisProposal.Status.REJECTED,
+                ]
+            ).count(),
+            "upcoming_defenses": Defense.objects.filter(
+                status=Defense.Status.SCHEDULED,
+                defense_date__gte=timezone.localdate()
+            ).count(),
+            "revisions_pending": RevisionRequest.objects.exclude(
+                status=RevisionRequest.Status.APPROVED
+            ).count(),
+            "completed_theses": FinalThesis.objects.filter(
+                status=FinalThesis.Status.APPROVED
+            ).count(),
+            "archived_theses": FinalThesis.objects.filter(
+                status=FinalThesis.Status.ARCHIVED
+            ).count(),
+        })
+
+    # STUDENT
+    elif has_role(user, ("Student",)):
+        student = linked_student(user)
+
+        context.update({
+            "dashboard_role": "Student",
+            "is_student": True,
+            "student_profile": student,
+        })
+
+        if student:
+            context.update({
+                "my_topics": student.topics.count(),
+                "my_proposals": ThesisProposal.objects.filter(
+                    topic__student=student
+                ).count(),
+                "my_revisions": student.revision_requests.exclude(
+                    status=RevisionRequest.Status.APPROVED
+                ).count(),
+                "my_final_theses": student.final_theses.count(),
+            })
+
+    # ADVISER
+    elif has_role(user, ("Adviser",)):
+        students = visible_students(user)
+
+        context.update({
+            "dashboard_role": "Adviser",
+            "is_adviser": True,
+            "assigned_students": students.filter(is_active=True).count(),
+            "topics_to_review": ThesisTopic.objects.filter(
+                student__in=students,
+                status__in=[
+                    ThesisTopic.Status.SUBMITTED,
+                    ThesisTopic.Status.UNDER_REVIEW,
+                ]
+            ).count(),
+            "proposals_to_review": ThesisProposal.objects.filter(
+                topic__student__in=students,
+                status__in=[
+                    ThesisProposal.Status.SUBMITTED,
+                    ThesisProposal.Status.RESUBMITTED,
+                    ThesisProposal.Status.UNDER_REVIEW,
+                ]
+            ).count(),
+            "revisions_to_verify": RevisionRequest.objects.filter(
+                student__in=students,
+                status=RevisionRequest.Status.SUBMITTED
+            ).count(),
+        })
+
+    # PANEL MEMBER
+    elif has_role(user, ("Panel Member",)):
+        assigned_defenses = Defense.objects.filter(
+            panel_assignments__adviser__user=user
+        ).distinct()
+
+        context.update({
+            "dashboard_role": "Panel Member",
+            "is_panel_member": True,
+            "scheduled_panel_defenses": assigned_defenses.filter(
+                status=Defense.Status.SCHEDULED
+            ).count(),
+            "completed_panel_defenses": assigned_defenses.filter(
+                status=Defense.Status.COMPLETED
+            ).count(),
+        })
+
+    # REPOSITORY MANAGER
+    elif has_role(user, ("Repository Manager",)):
+        context.update({
+            "dashboard_role": "Repository Manager",
+            "is_repository_manager": True,
+            "theses_to_review": FinalThesis.objects.filter(
+                status=FinalThesis.Status.SUBMITTED
+            ).count(),
+            "theses_to_archive": FinalThesis.objects.filter(
+                status=FinalThesis.Status.APPROVED
+            ).count(),
+            "archived_theses": FinalThesis.objects.filter(
+                status=FinalThesis.Status.ARCHIVED
+            ).count(),
+        })
+
     return render(request, "core/home.html", context)
+
 
 
 # -----------------------------------------------------------------------------
@@ -1420,6 +1546,320 @@ def student_portal(request):
         return redirect("home")
     return render(request, "core/student_portal.html", {"student": student,
         "topics": student.topics.all(), "revisions": student.revision_requests.all(), "final_theses": student.final_theses.all()})
+
+@login_required
+def workflow(request):
+    """Show workflow tasks relevant to the signed-in user's role."""
+
+    tasks = []
+    user = request.user
+
+    def add_task(title, description, url, button):
+        tasks.append({
+            "title": title,
+            "description": description,
+            "url": url,
+            "button": button,
+        })
+
+    # STUDENT WORKFLOW
+    if has_role(user, ("Student",)):
+        student = linked_student(user)
+
+        if not student:
+            messages.info(request, "Your account has no linked student profile.")
+            return redirect("home")
+
+        topic = student.topics.order_by("-submitted_at").first()
+
+        if not topic:
+            add_task(
+                "Submit your thesis topic",
+                "Start your thesis journey by proposing a research topic.",
+                redirect_url("topic_create"),
+                "Submit topic",
+            )
+
+        elif topic.status == ThesisTopic.Status.FOR_REVISION:
+            add_task(
+                "Revise your thesis topic",
+                "Your adviser requested changes to your topic.",
+                redirect_url("topic_detail", topic.pk),
+                "Open topic",
+            )
+
+        elif topic.status != ThesisTopic.Status.APPROVED:
+            add_task(
+                "Wait for topic approval",
+                "Your topic is waiting for review or management approval.",
+                redirect_url("topic_detail", topic.pk),
+                "View topic",
+            )
+
+        else:
+            proposal = topic.proposals.order_by("-version").first()
+
+            if not proposal:
+                add_task(
+                    "Create your thesis proposal",
+                    "Your topic is approved. You can now prepare your proposal.",
+                    redirect_url("proposal_create"),
+                    "Create proposal",
+                )
+
+            elif proposal.status in [
+                ThesisProposal.Status.DRAFT,
+                ThesisProposal.Status.FOR_REVISION,
+            ]:
+                add_task(
+                    "Continue your thesis proposal",
+                    "Complete the required sections and submit your proposal.",
+                    redirect_url("proposal_detail", proposal.pk),
+                    "Open proposal",
+                )
+
+            elif proposal.status != ThesisProposal.Status.APPROVED:
+                add_task(
+                    "Wait for proposal review",
+                    "Your proposal is waiting for your adviser's review.",
+                    redirect_url("proposal_detail", proposal.pk),
+                    "View proposal",
+                )
+
+            else:
+                final_defense = proposal.defenses.filter(
+                    defense_type=Defense.Type.FINAL
+                ).order_by("-defense_date").first()
+
+                if not final_defense or final_defense.status != Defense.Status.COMPLETED:
+                    add_task(
+                        "Wait for final defense",
+                        "Your approved proposal must proceed through the defense process.",
+                        redirect_url("defense_list"),
+                        "View defenses",
+                    )
+
+                elif not final_defense.final_decision:
+                    add_task(
+                        "Wait for official defense decision",
+                        "Your final defense is completed and awaiting the official result.",
+                        redirect_url("defense_detail", final_defense.pk),
+                        "View defense",
+                    )
+
+                else:
+                    revision = student.revision_requests.exclude(
+                        status=RevisionRequest.Status.APPROVED
+                    ).first()
+
+                    if revision:
+                        if revision.status in [
+                            RevisionRequest.Status.PENDING,
+                            RevisionRequest.Status.RETURNED,
+                        ]:
+                            add_task(
+                                "Complete your revisions",
+                                "Respond to the requested changes and submit your revised work.",
+                                redirect_url("revision_detail", revision.pk),
+                                "Open revision",
+                            )
+                        else:
+                            add_task(
+                                "Wait for revision verification",
+                                "Your submitted revisions are waiting for faculty review.",
+                                redirect_url("revision_detail", revision.pk),
+                                "View revision",
+                            )
+
+                    else:
+                        thesis = student.final_theses.order_by("-pk").first()
+
+                        if not thesis:
+                            add_task(
+                                "Create your final thesis record",
+                                "Your revisions are complete. Prepare your final thesis submission.",
+                                redirect_url("final_thesis_create"),
+                                "Create final thesis",
+                            )
+
+                        elif thesis.status == FinalThesis.Status.DRAFT:
+                            add_task(
+                                "Complete your final thesis",
+                                "Check your manuscript and approval form before submitting.",
+                                redirect_url("final_thesis_detail", thesis.pk),
+                                "Open final thesis",
+                            )
+
+                        elif thesis.status == FinalThesis.Status.SUBMITTED:
+                            add_task(
+                                "Wait for final thesis approval",
+                                "Your adviser, panel, and repository staff need to complete their approvals.",
+                                redirect_url("final_thesis_detail", thesis.pk),
+                                "View final thesis",
+                            )
+
+                        elif thesis.status == FinalThesis.Status.APPROVED:
+                            add_task(
+                                "Wait for repository archiving",
+                                "Your final thesis has been approved and is waiting to be archived.",
+                                redirect_url("final_thesis_detail", thesis.pk),
+                                "View final thesis",
+                            )
+
+                        else:
+                            add_task(
+                                "Thesis workflow completed",
+                                "Your thesis has been archived in the repository.",
+                                redirect_url("final_thesis_detail", thesis.pk),
+                                "View archived thesis",
+                            )
+
+    # ADVISER WORKFLOW
+    elif has_role(user, ("Adviser",)):
+        students = visible_students(user)
+
+        topics = ThesisTopic.objects.filter(
+            student__in=students,
+            status__in=[
+                ThesisTopic.Status.SUBMITTED,
+                ThesisTopic.Status.UNDER_REVIEW,
+            ],
+        )
+
+        for topic in topics:
+            add_task(
+                f"Review topic: {topic.title}",
+                f"Student: {topic.student.full_name}",
+                redirect_url("topic_detail", topic.pk),
+                "Review topic",
+            )
+
+        proposals = ThesisProposal.objects.filter(
+            topic__student__in=students,
+            status__in=[
+                ThesisProposal.Status.SUBMITTED,
+                ThesisProposal.Status.RESUBMITTED,
+                ThesisProposal.Status.UNDER_REVIEW,
+            ],
+        )
+
+        for proposal in proposals:
+            add_task(
+                f"Review proposal: {proposal.topic.title}",
+                f"Student: {proposal.topic.student.full_name}",
+                redirect_url("proposal_detail", proposal.pk),
+                "Review proposal",
+            )
+
+        revisions = RevisionRequest.objects.filter(
+            student__in=students,
+            status=RevisionRequest.Status.SUBMITTED,
+        )
+
+        for revision in revisions:
+            add_task(
+                f"Verify revision: {revision.section}",
+                f"Student: {revision.student.full_name}",
+                redirect_url("revision_detail", revision.pk),
+                "Verify revision",
+            )
+
+    # PANEL MEMBER WORKFLOW
+    elif has_role(user, ("Panel Member",)):
+        defenses = Defense.objects.filter(
+            panel_assignments__adviser__user=user,
+            status=Defense.Status.COMPLETED,
+        ).select_related("proposal__topic__student").distinct()
+
+        for defense in defenses:
+            evaluation = defense.evaluations.filter(
+                evaluator=user
+            ).first()
+
+            if not evaluation or not evaluation.decision:
+                add_task(
+                    f"Evaluate defense: {defense.proposal.topic.title}",
+                    f"Student: {defense.proposal.topic.student.full_name}",
+                    redirect_url("evaluation_page", defense.pk),
+                    "Submit evaluation",
+                )
+
+    # MANAGEMENT WORKFLOW
+    if has_role(user, MANAGEMENT_ROLES):
+        for topic in ThesisTopic.objects.filter(
+            status=ThesisTopic.Status.RECOMMENDED
+        ):
+            add_task(
+                f"Approve topic: {topic.title}",
+                f"Student: {topic.student.full_name}",
+                redirect_url("topic_detail", topic.pk),
+                "Review topic",
+            )
+
+        for proposal in ThesisProposal.objects.filter(
+            status__in=[
+                ThesisProposal.Status.SUBMITTED,
+                ThesisProposal.Status.RESUBMITTED,
+            ]
+        ):
+            add_task(
+                f"Review proposal: {proposal.topic.title}",
+                f"Student: {proposal.topic.student.full_name}",
+                redirect_url("proposal_detail", proposal.pk),
+                "Review proposal",
+            )
+
+        for defense in Defense.objects.filter(
+            status=Defense.Status.COMPLETED,
+            final_decision="",
+        ).select_related("proposal__topic__student"):
+            add_task(
+                f"Finalize defense: {defense.proposal.topic.title}",
+                f"Student: {defense.proposal.topic.student.full_name}",
+                redirect_url("defense_detail", defense.pk),
+                "Finalize decision",
+            )
+
+        for revision in RevisionRequest.objects.filter(
+            status=RevisionRequest.Status.SUBMITTED
+        ):
+            add_task(
+                f"Verify revision: {revision.section}",
+                f"Student: {revision.student.full_name}",
+                redirect_url("revision_detail", revision.pk),
+                "Verify revision",
+            )
+
+    # REPOSITORY MANAGER WORKFLOW
+    if has_role(user, ("Repository Manager",)):
+        for thesis in FinalThesis.objects.filter(
+            status__in=[
+                FinalThesis.Status.SUBMITTED,
+                FinalThesis.Status.APPROVED,
+            ]
+        ):
+            button = (
+                "Review thesis"
+                if thesis.status == FinalThesis.Status.SUBMITTED
+                else "Archive thesis"
+            )
+
+            add_task(
+                f"{button}: {thesis.title}",
+                f"Student: {thesis.student.full_name}",
+                redirect_url("final_thesis_detail", thesis.pk),
+                button,
+            )
+
+    return render(
+        request,
+        "core/workflow.html",
+        {
+            "workflow_tasks": tasks,
+            "task_count": len(tasks),
+        },
+    )
+
 
 #exam 
 # ---------------------------------------------------------

@@ -1,42 +1,246 @@
+
 {% extends "core/base.html" %}
+
 {% block title %}Dashboard | Thesis Management System{% endblock %}
+
 {% block content %}
+
 <h1>Dashboard</h1>
-<p class="page-intro">A summary of the thesis workflow, from student registration to repository archiving.</p>
-<div class="grid">
-    <div class="metric"><span>Active students</span><strong>{{ total_students }}</strong></div>
-    <div class="metric"><span>Active advisers</span><strong>{{ total_advisers }}</strong></div>
-    <div class="metric"><span>Topics pending review</span><strong>{{ topics_pending }}</strong></div>
-    <div class="metric"><span>Proposals in progress</span><strong>{{ proposals_pending }}</strong></div>
-    <div class="metric"><span>Upcoming defenses</span><strong>{{ upcoming_defenses }}</strong></div>
-    <div class="metric"><span>Revisions not approved</span><strong>{{ revisions_pending }}</strong></div>
-    <div class="metric"><span>Approved final theses</span><strong>{{ completed_theses }}</strong></div>
-    <div class="metric"><span>Archived theses</span><strong>{{ archived_theses }}</strong></div>
-</div>
-<div class="two-col" style="margin-top:20px">
-    <section class="card">
-        <h2>Workflow shortcuts</h2>
-        <p class="muted">Each module reuses records from the previous step instead of working separately.</p>
-        <div class="actions">
-            <a class="button" href="{% url 'student_create' %}">Register student</a>
-            <a class="button secondary" href="{% url 'topic_create' %}">Propose topic</a>
-            <a class="button secondary" href="{% url 'defense_create' %}">Schedule defense</a>
-            <a class="button secondary" href="{% url 'revision_create' %}">Request revision</a>
-        </div>
-    </section>
-    <section class="card">
-        <h2>Unread notifications</h2>
-        {% for notice in recent_notifications %}
-        <p>• 
-            <a href="{{ notice.target_url|default:'#' }}">
-            {{ notice.message }}
+
+<p class="page-intro">
+    Welcome to your Thesis Management System dashboard.
+    Here you can monitor your tasks and continue your workflow.
+</p>
+
+<!-- Workflow shortcut available to every role -->
+<section class="card" style="margin-bottom: 20px;">
+    <h2>Continue Your Workflow</h2>
+    <p class="muted">
+        Check your pending tasks and see what needs to happen next.
+    </p>
+    <div class="actions">
+        <a class="button" href="{% url 'workflow' %}">
+            View My Workflow →
         </a>
+    </div>
+</section>
+
+
+<!-- ADMINISTRATOR / THESIS COORDINATOR DASHBOARD -->
+{% if is_management %}
+
+<h2>System Overview</h2>
+
+<div class="grid">
+    <div class="metric">
+        <span>Active students</span>
+        <strong>{{ total_students }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Active advisers</span>
+        <strong>{{ total_advisers }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Topics pending review</span>
+        <strong>{{ topics_pending }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Proposals in progress</span>
+        <strong>{{ proposals_pending }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Upcoming defenses</span>
+        <strong>{{ upcoming_defenses }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Revisions not approved</span>
+        <strong>{{ revisions_pending }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Approved final theses</span>
+        <strong>{{ completed_theses }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Archived theses</span>
+        <strong>{{ archived_theses }}</strong>
+    </div>
+</div>
+
+<section class="card" style="margin-top: 20px;">
+    <h2>Management Shortcuts</h2>
+    <div class="actions">
+        <a class="button" href="{% url 'student_create' %}">Register student</a>
+        <a class="button secondary" href="{% url 'topic_create' %}">Propose topic</a>
+        <a class="button secondary" href="{% url 'defense_create' %}">Schedule defense</a>
+        <a class="button secondary" href="{% url 'revision_create' %}">Request revision</a>
+    </div>
+</section>
+
+
+<!-- STUDENT DASHBOARD -->
+{% elif is_student %}
+
+<h2>My Thesis Overview</h2>
+
+{% if student_profile %}
+<div class="grid">
+    <div class="metric">
+        <span>My thesis topics</span>
+        <strong>{{ my_topics }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>My proposals</span>
+        <strong>{{ my_proposals }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Pending revisions</span>
+        <strong>{{ my_revisions }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Final thesis records</span>
+        <strong>{{ my_final_theses }}</strong>
+    </div>
+</div>
+{% else %}
+<p class="muted">
+    Your student profile is not linked to your account yet.
+    Please contact the administrator.
+</p>
+{% endif %}
+
+<div class="actions" style="margin-top: 20px;">
+    <a class="button" href="{% url 'student_portal' %}">Open Student Portal</a>
+    <a class="button secondary" href="{% url 'my_profile_edit' %}">Edit My Profile</a>
+</div>
+
+
+<!-- ADVISER DASHBOARD -->
+{% elif is_adviser %}
+
+<h2>My Adviser Overview</h2>
+
+<div class="grid">
+    <div class="metric">
+        <span>Assigned students</span>
+        <strong>{{ assigned_students }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Topics to review</span>
+        <strong>{{ topics_to_review }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Proposals to review</span>
+        <strong>{{ proposals_to_review }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Revisions to verify</span>
+        <strong>{{ revisions_to_verify }}</strong>
+    </div>
+</div>
+
+<div class="actions" style="margin-top: 20px;">
+    <a class="button" href="{% url 'student_list' %}">View Students</a>
+    <a class="button secondary" href="{% url 'proposal_list' %}">View Proposals</a>
+    <a class="button secondary" href="{% url 'my_profile_edit' %}">Edit My Profile</a>
+</div>
+
+
+<!-- PANEL MEMBER DASHBOARD -->
+{% elif is_panel_member %}
+
+<h2>My Panel Responsibilities</h2>
+
+<div class="grid">
+    <div class="metric">
+        <span>Scheduled defenses</span>
+        <strong>{{ scheduled_panel_defenses }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Completed defenses</span>
+        <strong>{{ completed_panel_defenses }}</strong>
+    </div>
+</div>
+
+<div class="actions" style="margin-top: 20px;">
+    <a class="button" href="{% url 'defense_list' %}">View Assigned Defenses</a>
+    <a class="button secondary" href="{% url 'my_profile_edit' %}">Edit My Profile</a>
+</div>
+
+
+<!-- REPOSITORY MANAGER DASHBOARD -->
+{% elif is_repository_manager %}
+
+<h2>Repository Overview</h2>
+
+<div class="grid">
+    <div class="metric">
+        <span>Theses to review</span>
+        <strong>{{ theses_to_review }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Theses to archive</span>
+        <strong>{{ theses_to_archive }}</strong>
+    </div>
+
+    <div class="metric">
+        <span>Archived theses</span>
+        <strong>{{ archived_theses }}</strong>
+    </div>
+</div>
+
+<div class="actions" style="margin-top: 20px;">
+    <a class="button" href="{% url 'repository_list' %}">Open Repository</a>
+    <a class="button secondary" href="{% url 'my_profile_edit' %}">Edit My Profile</a>
+</div>
+
+{% else %}
+
+<section class="card">
+    <h2>Welcome!</h2>
+    <p class="muted">
+        Your account does not currently have a recognized dashboard role.
+        Please contact the administrator.
+    </p>
+</section>
+
+{% endif %}
+
+
+<!-- NOTIFICATIONS - PRESERVED FROM ORIGINAL TEMPLATE -->
+<div class="card" style="margin-top: 20px;">
+    <h2>Unread Notifications</h2>
+
+    {% for notice in recent_notifications %}
+        <p>
+            •
+            <a href="{{ notice.target_url|default:'#' }}">
+                {{ notice.message }}
+            </a>
         </p>
-        {% empty %}
+    {% empty %}
         <p class="muted">
             You have no unread notifications.
-        </p>{% endfor %}
-        <a href="{% url 'notifications' %}">View all notifications →</a>
-    </section>
+        </p>
+    {% endfor %}
+
+    <a href="{% url 'notifications' %}">
+        View all notifications →
+    </a>
 </div>
+
 {% endblock %}
