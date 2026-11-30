@@ -831,69 +831,125 @@ def defense_panel_add(request, pk):
     return redirect("defense_detail", pk=pk)
 
 
+# @role_required(*MANAGEMENT_ROLES)
+# @require_POST
+# def defense_mark_completed(request, pk):
+#     defense = get_object_or_404(Defense, pk=pk)
+#     roles = list(defense.panel_assignments.values_list("role", flat=True))
+#     missing = []
+#     if DefensePanel.Role.CHAIR not in roles:
+#         missing.append("chairperson")
+#     if DefensePanel.Role.ADVISER not in roles:
+#         missing.append("adviser")
+#     if roles.count(DefensePanel.Role.MEMBER) < 2:
+#         missing.append("at least two panel members")
+#     if missing:
+#         messages.error(request, "Assign the required defense panel first: " + ", ".join(missing) + ".")
+#         return redirect("defense_detail", pk=pk)
+#     defense.status = Defense.Status.COMPLETED
+#     defense.save(update_fields=["status"])
+#     log_action(request, "Marked defense completed", "Defenses", defense)
+#     messages.success(request, "Defense marked as completed. Panel members can now enter their evaluations.")
+#     return redirect("defense_detail", pk=pk) # if i want to bring back the old version of this function, uncomment this and comment the new one below
 @role_required(*MANAGEMENT_ROLES)
 @require_POST
 def defense_mark_completed(request, pk):
     defense = get_object_or_404(Defense, pk=pk)
-    roles = list(defense.panel_assignments.values_list("role", flat=True))
-    missing = []
-    if DefensePanel.Role.CHAIR not in roles:
-        missing.append("chairperson")
-    if DefensePanel.Role.ADVISER not in roles:
-        missing.append("adviser")
-    if roles.count(DefensePanel.Role.MEMBER) < 2:
-        missing.append("at least two panel members")
-    if missing:
-        messages.error(request, "Assign the required defense panel first: " + ", ".join(missing) + ".")
+
+    if defense.status == Defense.Status.COMPLETED:
+        messages.info(request, "This defense is already completed.")
         return redirect("defense_detail", pk=pk)
+
     defense.status = Defense.Status.COMPLETED
     defense.save(update_fields=["status"])
-    log_action(request, "Marked defense completed", "Defenses", defense)
-    messages.success(request, "Defense marked as completed. Panel members can now enter their evaluations.")
-    return redirect("defense_detail", pk=pk)
 
+    log_action(request, "Marked defense completed", "Defenses", defense)
+
+    messages.success(
+        request,
+        "Defense marked as completed. The administrator can now finalize the official decision using the submitted evaluations."
+    )
+
+    return redirect("defense_detail", pk=pk)
 
 @role_required(*MANAGEMENT_ROLES)
 @require_POST
 def defense_finalize_decision(request, pk):
-    """Consolidate panel evaluations into one official score and decision for this defense."""
+    """Consolidate submitted panel evaluations into one official score and decision."""
     defense = get_object_or_404(Defense, pk=pk)
+
     if defense.status != Defense.Status.COMPLETED:
         messages.error(request, "The defense must be marked completed before finalizing its decision.")
         return redirect("defense_detail", pk=pk)
+
     criteria = list(EvaluationCriterion.objects.filter(is_active=True))
+
     if not criteria or sum((c.weight for c in criteria), Decimal("0")) != Decimal("100.00"):
         messages.error(request, "Active evaluation criteria must total exactly 100%.")
         return redirect("defense_detail", pk=pk)
-    evaluations = list(defense.evaluations.prefetch_related("scores__criterion"))
+
+    # Only count evaluations that have an actual decision.
+    evaluations = list(
+        defense.evaluations.filter(decision__gt="").prefetch_related("scores__criterion")
+    )
+
     if not evaluations:
-        messages.error(request, "At least one panel evaluation is required.")
+        messages.error(request, "At least one submitted panel evaluation is required.")
         return redirect("defense_detail", pk=pk)
-    assigned_user_ids = set(defense.panel_assignments.exclude(adviser__user__isnull=True).values_list("adviser__user_id", flat=True))
-    submitted_user_ids = {evaluation.evaluator_id for evaluation in evaluations if evaluation.decision}
-    if assigned_user_ids and not assigned_user_ids.issubset(submitted_user_ids):
-        messages.error(request, "Every assigned panel member with a login must submit an evaluation first.")
-        return redirect("defense_detail", pk=pk)
+
     scores = []
+
     for evaluation in evaluations:
-        by_criterion = {score.criterion_id: score for score in evaluation.scores.all()}
-        if any(criterion.pk not in by_criterion for criterion in criteria) or not evaluation.decision:
-            messages.error(request, f"Evaluation by {evaluation.evaluator.username} is incomplete.")
+        by_criterion = {
+            score.criterion_id: score
+            for score in evaluation.scores.all()
+        }
+
+        if any(criterion.pk not in by_criterion for criterion in criteria):
+            messages.error(
+                request,
+                f"Evaluation by {evaluation.evaluator.username} is incomplete."
+            )
             return redirect("defense_detail", pk=pk)
+
         scores.append(evaluation.weighted_score)
+
     decision = request.POST.get("final_decision", "")
+
     if decision not in dict(Defense.Decision.choices):
         messages.error(request, "Select the official defense decision.")
         return redirect("defense_detail", pk=pk)
-    # The system averages panel weighted scores; the coordinator records the official decision.
-    average = (sum(scores, Decimal("0")) / Decimal(len(scores))).quantize(Decimal("0.01"))
+
+    # Average only the evaluations that were actually submitted.
+    average = (
+        sum(scores, Decimal("0")) / Decimal(len(scores))
+    ).quantize(Decimal("0.01"))
+
     defense.final_score = average
     defense.final_decision = decision
     defense.save(update_fields=["final_score", "final_decision"])
-    log_action(request, "Finalized defense decision", "Evaluation", defense, f"Score: {average}; Decision: {decision}")
+
+    log_action(
+        request,
+        "Finalized defense decision",
+        "Evaluation",
+        defense,
+        f"Score: {average}; Decision: {decision}"
+    )
+
     student = defense.proposal.topic.student
-    send_notice(student.user, f"Your defense result is {defense.get_final_decision_display()} with a score of {average}%.", redirect_url("defense_detail", defense.pk))
-    messages.success(request, f"Official defense result saved. Average weighted score: {average}%.")
+
+    send_notice(
+        student.user,
+        f"Your defense result is {defense.get_final_decision_display()} with a score of {average}%.",
+        redirect_url("defense_detail", defense.pk)
+    )
+
+    messages.success(
+        request,
+        f"Official defense result saved. Average weighted score: {average}%."
+    )
+
     return redirect("defense_detail", pk=pk)
 
 
