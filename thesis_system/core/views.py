@@ -643,6 +643,33 @@ def proposal_detail(request, pk):
                                                             "can_review": can_review_student(request.user, proposal.topic.student),
                                                             "can_edit": can_manage_student(request.user, proposal.topic.student) and proposal.status in [ThesisProposal.Status.DRAFT, ThesisProposal.Status.FOR_REVISION]})
 
+@login_required
+def proposal_document_download(request, pk):
+    document = get_object_or_404(
+        ProposalDocument.objects.select_related(
+            "proposal",
+            "proposal__topic",
+            "proposal__topic__student"
+        ),
+        pk=pk
+    )
+
+    # Check whether the user can access the student.
+    student = document.proposal.topic.student
+
+    if not can_view_student(request.user, student):
+        return render(request, "core/access_denied.html", status=403)
+
+    # Open the file through Django storage.
+    file_handle = document.file.open("rb")
+
+    safe_filename = Path(document.file.name).name
+
+    return FileResponse(
+        file_handle,
+        as_attachment=False,
+        filename=safe_filename
+    )
 
 @role_required("Administrator", "Thesis Coordinator", "Adviser", "Student")
 @require_POST
