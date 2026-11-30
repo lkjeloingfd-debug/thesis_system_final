@@ -192,6 +192,20 @@ if os.environ.get("VERCEL"):
                 "file_overwrite": False,
             },
         },
+        "repository": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "access_key": os.environ.get("SUPABASE_S3_ACCESS_KEY_ID"),
+                "secret_key": os.environ.get("SUPABASE_S3_SECRET_ACCESS_KEY"),
+                "bucket_name": os.environ.get("SUPABASE_REPOSITORY_S3_BUCKET"),
+                "endpoint_url": os.environ.get("SUPABASE_S3_ENDPOINT"),
+                "region_name": os.environ.get("SUPABASE_S3_REGION"),
+                "addressing_style": "path",
+                "default_acl": None,
+                "querystring_auth": False,
+                "file_overwrite": False,
+            },
+        },
         "staticfiles": {
             "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
         },

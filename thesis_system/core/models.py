@@ -385,6 +385,7 @@ class FinalThesis(models.Model):
     keywords = models.CharField(max_length=500, blank=True)
     research_area = models.CharField(max_length=150, blank=True)
     final_pdf = models.FileField(upload_to="final_theses/%Y/%m/", blank=True, null=True)
+    public_pdf = models.CharField(max_length=500, blank=True)
     # The requirements list an approval form separately from the final manuscript.
     approval_form = models.FileField(upload_to="approval_forms/%Y/%m/", blank=True, null=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)

@@ -251,16 +251,25 @@ def may_read_thesis(user, thesis):
         return True
     return False
 
-
 def may_download_thesis(user, thesis):
-    """Downloads require an archived thesis and a role permitted by its access level."""
-    if thesis.status != FinalThesis.Status.ARCHIVED or not thesis.final_pdf:
+    """Downloads require an archived thesis and a permitted access level."""
+
+    if thesis.status != FinalThesis.Status.ARCHIVED or not thesis.public_pdf:
         return False
+
     if has_role(user, REPOSITORY_ROLES):
         return True
-    if thesis.access_level in [FinalThesis.Access.PUBLIC, FinalThesis.Access.INSTITUTION]:
+
+    if thesis.access_level in [
+        FinalThesis.Access.PUBLIC,
+        FinalThesis.Access.INSTITUTION
+    ]:
         return True
-    return thesis.access_level == FinalThesis.Access.FACULTY and has_role(user, FACULTY_ROLES + ("Panel Member",))
+
+    return (
+        thesis.access_level == FinalThesis.Access.FACULTY
+        and has_role(user, FACULTY_ROLES + ("Panel Member",))
+    )
 
 
 def form_page(request, form, title, cancel_url, **extra):
@@ -1112,16 +1121,35 @@ def final_thesis_detail(request, pk):
 
 
 @login_required
+@login_required
 def repository_download(request, pk):
     thesis = get_object_or_404(FinalThesis, pk=pk)
+
     if not may_download_thesis(request.user, thesis):
         return render(request, "core/access_denied.html", status=403)
-    # FileField.open() works with Django storage backends better than opening a local path.
-    file_handle = thesis.final_pdf.open("rb")
-    RepositoryAccess.objects.create(thesis=thesis, user=request.user, action=RepositoryAccess.Action.DOWNLOAD)
+
+    if not thesis.public_pdf:
+        messages.error(request, "The public repository PDF is not available.")
+        return redirect("final_thesis_detail", pk=thesis.pk)
+
+    repository_storage = storages["repository"]
+    file_handle = repository_storage.open(thesis.public_pdf, "rb")
+
+    RepositoryAccess.objects.create(
+        thesis=thesis,
+        user=request.user,
+        action=RepositoryAccess.Action.DOWNLOAD
+    )
+
     log_action(request, "Downloaded archived thesis", "Repository", thesis)
-    safe_filename = Path(thesis.final_pdf.name).name
-    return FileResponse(file_handle, as_attachment=True, filename=safe_filename)
+
+    safe_filename = Path(thesis.public_pdf).name
+
+    return FileResponse(
+        file_handle,
+        as_attachment=True,
+        filename=safe_filename
+    )
 
 
 @role_required("Administrator", "Thesis Coordinator", "Student", "Adviser", "Panel Member", "Repository Manager")
@@ -1185,15 +1213,55 @@ def final_thesis_action(request, pk):
             return render(request, "core/access_denied.html", status=403)
         if thesis.status != FinalThesis.Status.APPROVED:
             messages.error(request, "Only approved final theses can be archived.")
+    elif action == "archive":
+        if not has_role(request.user, REPOSITORY_ROLES):
+            return render(request, "core/access_denied.html", status=403)
+
+        if thesis.status != FinalThesis.Status.APPROVED:
+            messages.error(request, "Only approved final theses can be archived.")
+
+        elif not thesis.final_pdf:
+            messages.error(request, "Cannot archive this thesis because its final PDF is missing.")
+
         else:
-            thesis.status = FinalThesis.Status.ARCHIVED
-            thesis.archived_at = timezone.now()
-            final_defense = Defense.objects.filter(proposal=thesis.proposal, defense_type=Defense.Type.FINAL, status=Defense.Status.COMPLETED).order_by("-defense_date").first()
-            if final_defense:
-                thesis.defense_date = final_defense.defense_date
-            thesis.save(update_fields=["status", "archived_at", "defense_date"])
-            log_action(request, "Archived thesis", "Repository", thesis)
-            messages.success(request, "Thesis archived in the repository.")
+            try:
+                # Copy the private final PDF to the public repository bucket.
+                if not thesis.public_pdf:
+                    repository_storage = storages["repository"]
+
+                    with thesis.final_pdf.open("rb") as source_file:
+                        thesis.public_pdf = repository_storage.save(
+                            thesis.final_pdf.name,
+                            source_file
+                        )
+
+                thesis.status = FinalThesis.Status.ARCHIVED
+                thesis.archived_at = timezone.now()
+
+                final_defense = Defense.objects.filter(
+                    proposal=thesis.proposal,
+                    defense_type=Defense.Type.FINAL,
+                    status=Defense.Status.COMPLETED
+                ).order_by("-defense_date").first()
+
+                if final_defense:
+                    thesis.defense_date = final_defense.defense_date
+
+                thesis.save(update_fields=[
+                    "public_pdf",
+                    "status",
+                    "archived_at",
+                    "defense_date"
+                ])
+
+                log_action(request, "Archived thesis", "Repository", thesis)
+                messages.success(request, "Thesis archived in the repository.")
+
+            except Exception:
+                messages.error(
+                    request,
+                    "The thesis could not be copied to the public repository. It was not archived."
+                )
     else:
         messages.error(request, "Unknown thesis action.")
     return redirect("final_thesis_detail", pk=pk)
