@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from functools import wraps
+from django.core.files.storage import storages
 
 from django.contrib import messages
 from django.contrib.auth import login, logout
@@ -1285,17 +1286,88 @@ def repository_list(request):
     return response
 
 
-@role_required("Administrator", "Thesis Coordinator", "Student", "Adviser", "Repository Manager")
+@role_required("Administrator")
 def final_thesis_create(request):
-    form = FinalThesisForm(request.POST or None, request.FILES or None, user=request.user)
+    form = FinalThesisForm(
+        request.POST or None,
+        request.FILES or None,
+        user=request.user
+    )
+
     if request.method == "POST" and form.is_valid():
         thesis = form.save(commit=False)
         thesis.created_by = request.user
         thesis.save()
-        log_action(request, "Created final thesis record", "Repository", thesis)
-        messages.success(request, "Final thesis record created. Submit it for validation when ready.")
+
+        try:
+            # A final PDF is required for repository publication.
+            if not thesis.final_pdf:
+                raise ValueError("The final PDF is missing.")
+
+            # Copy the private final PDF into the public repository bucket.
+            repository_storage = storages["repository"]
+
+            with thesis.final_pdf.open("rb") as source_file:
+                thesis.public_pdf = repository_storage.save(
+                    thesis.final_pdf.name,
+                    source_file
+                )
+
+            # Automatically archive the thesis.
+            thesis.status = FinalThesis.Status.ARCHIVED
+            thesis.archived_at = timezone.now()
+
+            # Record the completed final defense date, if available.
+            final_defense = Defense.objects.filter(
+                proposal=thesis.proposal,
+                defense_type=Defense.Type.FINAL,
+                status=Defense.Status.COMPLETED
+            ).order_by("-defense_date").first()
+
+            if final_defense:
+                thesis.defense_date = final_defense.defense_date
+
+            thesis.save(update_fields=[
+                "public_pdf",
+                "status",
+                "archived_at",
+                "defense_date"
+            ])
+
+            log_action(
+                request,
+                "Created and archived final thesis",
+                "Repository",
+                thesis
+            )
+
+            messages.success(
+                request,
+                "Final thesis successfully added to the repository!"
+            )
+
+        except Exception as error:
+            log_action(
+                request,
+                "Created final thesis record",
+                "Repository",
+                thesis
+            )
+
+            messages.error(
+                request,
+                "The record was saved, but repository publication failed. "
+                "Please check the final PDF and repository storage settings."
+            )
+
         return redirect("final_thesis_detail", pk=thesis.pk)
-    return form_page(request, form, "Create Final Thesis Record", redirect_url("repository_list"))
+
+    return form_page(
+        request,
+        form,
+        "Create Final Thesis Record",
+        redirect_url("repository_list")
+    )
 
 
 @role_required("Administrator", "Thesis Coordinator", "Student", "Adviser", "Repository Manager")
