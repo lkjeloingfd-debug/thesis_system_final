@@ -8,6 +8,7 @@ django = "*"
 dj-database-url = "<3.0,>=2.3"
 psycopg = {extras = ["binary"], version = "<4.0,>=3.2"}
 python-dotenv = "*"
+django-storages = {extras = ["s3"], version = "*"}
 
 [dev-packages]
 
