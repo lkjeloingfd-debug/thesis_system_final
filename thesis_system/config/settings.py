@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'storages',
     'core.apps.CoreConfig',  # Loads our app and creates default groups/criteria after migration.
 ]
 
@@ -170,6 +171,32 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # Uploaded proposal/revision/final thesis files are stored here while developing locally.
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# Use Supabase Storage for uploaded files when deployed.
+# Local development will continue using the media folder.
+# Use Supabase Storage on Vercel.
+# Keep local media storage during development.
+if os.environ.get("VERCEL"):
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "access_key": os.environ.get("SUPABASE_S3_ACCESS_KEY_ID"),
+                "secret_key": os.environ.get("SUPABASE_S3_SECRET_ACCESS_KEY"),
+                "bucket_name": os.environ.get("SUPABASE_S3_BUCKET"),
+                "endpoint_url": os.environ.get("SUPABASE_S3_ENDPOINT"),
+                "region_name": os.environ.get("SUPABASE_S3_REGION"),
+                "addressing_style": "path",
+                "default_acl": None,
+                "querystring_auth": True,
+                "file_overwrite": False,
+            },
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+
 
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'home'
